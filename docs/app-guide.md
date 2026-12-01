@@ -1,8 +1,10 @@
 # Sassy v0.4.21
 
-Unzip this package and double-click data-step-lab.html in desktop Chrome or Edge. No server, Python, account, or internet connection is needed. Keep the old version if you want an easy rollback.
+Unzip this package and double-click Sassy.html in desktop Chrome or Edge. No server, Python, account, or internet connection is needed. Keep the old version if you want an easy rollback.
 
 The Program, Output, and Log tabs share the main workspace. WORK datasets stay on the left; clicking one opens its current table in Output. Use New, Open program, Save, or Save as alongside the program filename. Run executes the editor; Ctrl+Enter also runs it. Source and Expanded code are views within Program. Program and project-folder controls, including Supported syntax, share a compact box at the top right.
+
+A fresh workspace starts with an empty editor and WORK library. **Load demo workspace** adds the synthetic Claims and Providers tables and opens the sort-and-merge program. Click **Run** when you are ready. Unsaved edits and replacement of existing Claims or Providers tables require confirmation.
 
 Output history accumulates procedure reports and charts from successful runs. DATA-step results, sorted tables, prediction/residual datasets and ODS OUTPUT datasets are available in the sidebar; creating them does not print observations or add dataset snapshots to report history. Click a sidebar dataset to inspect its current values in the paged viewer (50 observations per page), download CSV or save CSV to the project. ODS OUTPUT saves reusable datasets while the corresponding procedure report remains displayed once. Replacing a WORK dataset replaces its current contents; historical observation snapshots are no longer retained automatically.
 

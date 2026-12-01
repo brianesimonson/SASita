@@ -16,7 +16,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: npm run build
-      - run: git diff --exit-code -- dist/data-step-lab.html
+      - run: git diff --exit-code -- dist/Sassy.html dist/data-step-lab.html
       - run: npm test
       - uses: browser-actions/setup-chrome@v1
         id: chrome

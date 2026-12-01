@@ -5,7 +5,7 @@ root=Path(__file__).resolve().parent.parent
 folder=root/'examples/large-numbers'
 results=Path('/tmp/sasita-large-numbers')
 if not (results/'precision-report.json').is_file():raise SystemExit('Run build-large-number-pack.mjs and check-large-number-precision.py first.')
-entries=[('README.md',folder/'README.md'),('data-step-lab.html',root/'dist/data-step-lab.html')]
+entries=[('README.md',folder/'README.md'),('data-step-lab.html',root/'dist/Sassy.html')]
 entries.extend(('programs/'+p.name,p) for p in sorted(folder.glob('*.sas')))
 entries.extend(('results/'+p.name,p) for p in sorted(results.iterdir()) if p.suffix in ('.csv','.json'))
 manifest={name:hashlib.sha256(path.read_bytes()).hexdigest() for name,path in entries}

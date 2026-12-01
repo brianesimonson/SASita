@@ -66,11 +66,23 @@ try {
   const expected={conversions:['converted',1],formats:['format_gallery',1],random:['random_sample',8],flags:['flagged',6],groups:['provider_totals',3],loop:['squares',12],split:['missing_payment',1],merge:['enriched',10],macro:['macro_flagged',6],macroloop:['above_3000',1]};
   for(const [label,url] of [
     ['modular',`http://127.0.0.1:${server.address().port}/index.html`],
-    ['standalone',`http://127.0.0.1:${server.address().port}/data-step-lab.html`],
-    ...(process.argv.includes('--file') ? [['offline file','file://'+resolve('dist/data-step-lab.html')]] : [])
+    ['standalone',`http://127.0.0.1:${server.address().port}/Sassy.html`],
+    ...(process.argv.includes('--file') ? [['offline file','file://'+resolve('dist/Sassy.html')]] : [])
   ]) {
+    const {identifier}=await send('Page.addScriptToEvaluateOnNewDocument',{
+      source:"localStorage.removeItem('sasita-program-draft')"
+    });
     const navigation=await send('Page.navigate',{url});assert.ok(!navigation.errorText, JSON.stringify(navigation));
     await waitFor("document.querySelector('#run') && !document.querySelector('#run').disabled && document.querySelector('#status').textContent==='Ready' && document.querySelector('#log').textContent.length>0");
+    await send('Page.removeScriptToEvaluateOnNewDocument',{identifier});
+    const workspace=()=>evaluate("({name:document.querySelector('#programname').value,code:document.querySelector('#code').value,tables:Array.from(document.querySelectorAll('#datasets strong'),e=>e.textContent)})");
+    assert.deepEqual(await workspace(),{name:'untitled.sas',code:'',tables:[]});
+    await evaluate("document.querySelector('#loaddemo').click()");
+    assert.deepEqual(await workspace(),{name:'demo-workspace.sas',code:samples.merge,tables:['claims','providers']});
+    assert.doesNotMatch(await evaluate("document.querySelector('#log').textContent"),/Run 1/);
+    await evaluate("document.querySelector('#run').click()");
+    await waitFor("!document.querySelector('#run').disabled && document.querySelector('#datasets').textContent.includes('enriched')");
+    console.log(`${label}: blank startup, explicit demo load and separate demo execution passed`);
     for(const [example,[dataset,rows]] of Object.entries(expected)) {
       await evaluate(`document.querySelector('#code').value=${JSON.stringify(samples[example])};document.querySelector('#code').dispatchEvent(new Event('input'));document.querySelector('#run').click()`);
       await waitFor("document.querySelector('#run') && !document.querySelector('#run').disabled");
@@ -465,6 +477,12 @@ try {
     await send('Page.reload');
     await waitFor("document.querySelector('#run') && !document.querySelector('#run').disabled && document.querySelector('#log').textContent.includes('Recovered') && document.querySelector('#projectstatus').textContent.includes('Project: sasita-project-test')");
     assert.ok((await evaluate("document.querySelector('#code').value")).includes('unsupported'));
+    const recoveredWorkspace=await workspace();
+    assert.deepEqual(recoveredWorkspace.tables,[]);
+    const recoveredDraft=await evaluate("localStorage.getItem('sasita-program-draft')");
+    assert.equal(await evaluate(`(()=>{const original=window.confirm;let prompted=false;window.confirm=()=>{prompted=true;return false};try{document.querySelector('#loaddemo').click();return prompted}finally{window.confirm=original}})()`),true);
+    assert.deepEqual(await workspace(),recoveredWorkspace);
+    assert.equal(await evaluate("localStorage.getItem('sasita-program-draft')"),recoveredDraft);
     await evaluate("document.querySelector('#code').value=\"libname saved 'tables';data from_new_session;set saved.persist;run;\";document.querySelector('#run').click()");
     await waitFor("document.querySelector('#run') && !document.querySelector('#run').disabled");
     await evaluate("Array.from(document.querySelectorAll('#datasets button')).find(b=>b.querySelector('strong')?.textContent==='from_new_session').click()");

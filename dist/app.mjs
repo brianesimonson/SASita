@@ -57,7 +57,8 @@ macro:`/* Generate a DATA step with parameters. */\n%let threshold = 1000;\n\n%m
 macroloop:`/* Generate three separate DATA steps. */\n%macro thresholds;\n    %local i cutoff;\n    %do i = 1 %to 3;\n        %let cutoff = %eval(&i * 1000);\n        data above_&cutoff.;\n            set claims;\n            if paid_amount > &cutoff;\n        run;\n    %end;\n%mend thresholds;\n\n%thresholds;`,
 split:`/* Explicit OUTPUT controls which dataset gets a row. */\ndata paid missing_payment;\n    set claims;\n    if missing(paid_amount) then output missing_payment;\n    else output paid;\nrun;`};
 const sample='claim_id,provider,paid_amount,allowed_amount,service_date\nC001,Alpha Medical,1200,900,24380\nC002,Alpha Medical,750,750,24381\nC003,Alpha Medical,2400,1500,24382\nC004,Beacon Care,1800,1700,24383\nC005,Beacon Care,300,300,24384\nC006,Beacon Care,,0,24385\nC007,Cedar Health,4500,3200,24386\nC008,Cedar Health,1100,800,24387\nC009,Cedar Health,600,600,24388\nC010,Cedar Health,2100,1450,24389';
-let datasets=Object.assign(Object.create(null),{claims:parseCSV(sample),providers:parseCSV('provider,specialty\nCedar Health,Rehabilitation\nAlpha Medical,Internal medicine\nBeacon Care,Home health\nDelta Clinic,Cardiology')}),selected='',page=0,busy=false,pendingFile=null;datasets.claims.formats={paid_amount:'dollar12.2',allowed_amount:'dollar12.2',service_date:'date9'};
+const sampleProviders='provider,specialty\nCedar Health,Rehabilitation\nAlpha Medical,Internal medicine\nBeacon Care,Home health\nDelta Clinic,Cardiology';
+let datasets=Object.create(null),selected='',page=0,busy=false,pendingFile=null;
 function el(tag,txt,cls){let n=document.createElement(tag);if(txt!==undefined)n.textContent=txt;if(cls)n.className=cls;return n}
 function highlight(){const code=$('code').value; $('highlight').innerHTML=code.length<=100000&&globalThis.Prism?Prism.highlight(code,Prism.languages.sas,'sas')+'\n': ''; if(code.length>100000)$('highlight').textContent=code+'\n';syncEditor();}
 function syncEditor(){$('lines').scrollTop=$('code').scrollTop;$('highlight').style.transform=`translate(${-$('code').scrollLeft}px,${-$('code').scrollTop}px)`;}
@@ -88,7 +89,7 @@ function render(){let list=$('datasets');list.replaceChildren();$('datasetcount'
 function log(msg,error=false){const pane=$('log'),bottom=pane.scrollHeight-pane.scrollTop-pane.clientHeight<40;const entry=el('span',`[${new Date().toLocaleTimeString()}] ${msg}\n\n`,error?'error':'logentry');pane.append(entry);if(pane.textContent.length>1000000){while(pane.childNodes.length>1&&pane.textContent.length>1000000)pane.firstChild.remove();}if(bottom)pane.scrollTop=pane.scrollHeight;$('status').textContent=error?'Error':'Ready';$('status').style.color=error?'#b33c47':'#137e72'}
 function lockWorkspace(value) {
  completionView?.close();if(value)libraryCompletion.clear();busy=value;
- for(const id of ['run','newprogram','openprogram','saveprogram','saveasprogram','import','chooseproject','programname','code'])$(id).disabled=value;
+ for(const id of ['run','newprogram','openprogram','saveprogram','saveasprogram','loaddemo','import','chooseproject','programname','code'])$(id).disabled=value;
  updateProjectUI();render();
 }
 function execute(code=$('code').value){
@@ -140,7 +141,13 @@ function programFilename() {
  return name;
 }
 function updateProgramUI(){ $('programstate').textContent=programDirty?'Unsaved changes':programHandle?'Saved file':'Editor draft'; }
-function rememberDraft(){try{localStorage.setItem('sasita-program-draft',JSON.stringify({name:$('programname').value,code:$('code').value}));}catch{}}
+function rememberDraft(){
+ const name=$('programname').value,code=$('code').value;
+ try{
+  if(name==='untitled.sas'&&!code)localStorage.removeItem('sasita-program-draft');
+  else localStorage.setItem('sasita-program-draft',JSON.stringify({name,code}));
+ }catch{}
+}
 function setProgram(code,name='untitled.sas',handle=null){completionView?.close();$('code').value=code;$('programname').value=name;programHandle=handle;programBaseline=code;programDirty=false;lines();view(false);updateProgramUI();rememberDraft();showWorkspace('program');}
 function canReplaceProgram(){return !programDirty||confirm('This program has unsaved edits. Replace them? Your recovery draft will also be replaced.');}
 async function openProgramFile(file,handle=null){
@@ -153,6 +160,19 @@ async function userAction(action){
  try{await action();}catch(e){if(e.name!=='AbortError')log(e.message,true);}finally{lockWorkspace(false);}
 }
 $('newprogram').onclick=()=>{if(canReplaceProgram())setProgram('')};
+$('loaddemo').onclick=()=>{
+ if(busy||!canReplaceProgram())return;
+ const existing=['claims','providers'].filter(name=>Object.hasOwn(datasets,name));
+ if(existing.length&&!confirm('Replace existing WORK tables: '+existing.join(', ')+'?'))return;
+ const claims=parseCSV(sample),providers=parseCSV(sampleProviders);
+ claims.formats={paid_amount:'dollar12.2',allowed_amount:'dollar12.2',service_date:'date9'};
+ datasets.claims=claims;
+ datasets.providers=providers;
+ if(existing.includes(selected)){selected='';page=0;}
+ setProgram(examples.merge,'demo-workspace.sas');
+ render();
+ log('Loaded demo program and WORK.CLAIMS and WORK.PROVIDERS. Click Run to execute it.');
+};
 $('openprogram').onclick=()=>userAction(async()=>{
  if(!canReplaceProgram())return;
  if(globalThis.showOpenFilePicker){const [handle]=await showOpenFilePicker({types:[{description:'SAS programs',accept:{'text/plain':['.sas','.txt']}}],multiple:false});await openProgramFile(await handle.getFile(),handle);}

@@ -3,7 +3,7 @@ from pathlib import Path
 from zipfile import ZipFile,ZipInfo,ZIP_DEFLATED
 import hashlib,json
 root=Path(__file__).resolve().parent.parent
-entries=[('data-step-lab.html',root/'dist/data-step-lab.html'),
+entries=[('Sassy.html',root/'dist/Sassy.html'),
          ('README.md',root/'docs/app-guide.md'),
          ('project-files.md',root/'docs/project-files.md'),
          ('native-tables.md',root/'docs/native-tables.md'),

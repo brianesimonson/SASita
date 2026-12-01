@@ -54,5 +54,7 @@ html=html.replace('src="spi-logo.png"','src="data:image/png;base64,'+base64.b64e
 html=html.replace('<link rel="stylesheet" href="style.css">','<style>'+(assets/'style.css').read_text()+'</style>')
 html=html.replace('<script type="module" src="app.mjs"></script>', '<script id="worker-source" type="application/json">'+worker_json+'</script><script>'+inline.replace('</script','<\\/script')+'</script>')
 assert not re.search(r'<script[^>]+src=|<link[^>]+rel="stylesheet"',html)
+(assets/'Sassy.html').write_text(html)
+# Keep the old file URL usable for browser-local drafts scoped to that path.
 (assets/'data-step-lab.html').write_text(html)
 print('Self-contained offline HTML created:',len(html.encode()),'bytes')

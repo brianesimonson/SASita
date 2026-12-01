@@ -4,7 +4,7 @@ from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 root = Path(__file__).resolve().parent.parent
 results = Path('/tmp/sasita-validation-results')
 entries = [('README.md', root/'examples/validation/README.md'),
-           ('data-step-lab.html', root/'dist/data-step-lab.html')]
+           ('data-step-lab.html', root/'dist/Sassy.html')]
 entries += [('programs/'+p.name,p) for p in sorted((root/'examples/validation').glob('*.sas'))]
 entries += [('results/'+p.name,p) for p in sorted(results.iterdir()) if p.suffix in ('.csv','.json')]
 if not (results/'manifest.json').is_file():
