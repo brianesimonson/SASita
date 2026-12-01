@@ -6,6 +6,7 @@ import {spawn,spawnSync} from 'node:child_process';
 import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join, resolve, extname} from 'node:path';
+import {pathToFileURL} from 'node:url';
 import {createServer} from 'node:http';
 import {setTimeout as delay} from 'node:timers/promises';
 
@@ -67,7 +68,7 @@ try {
   for(const [label,url] of [
     ['modular',`http://127.0.0.1:${server.address().port}/index.html`],
     ['standalone',`http://127.0.0.1:${server.address().port}/Sassy.html`],
-    ...(process.argv.includes('--file') ? [['offline file','file://'+resolve('dist/Sassy.html')]] : [])
+    ...(process.argv.includes('--file') ? [['offline file',pathToFileURL(resolve('dist/Sassy.html')).href]] : [])
   ]) {
     const {identifier}=await send('Page.addScriptToEvaluateOnNewDocument',{
       source:"localStorage.removeItem('sasita-program-draft')"
@@ -386,111 +387,117 @@ try {
         console.log(`${label}: ${file} completed within app timeout; all result CSVs match engine`);
       }
     }
-    // Native browser sandbox handles stand in for an OS picker. This exercises
-    // actual streams/IndexedDB; OS picker and grant dialogs require manual testing.
-    await evaluate(`(async()=>{
-      const root=await navigator.storage.getDirectory();
-      const folder=await root.getDirectoryHandle('sasita-project-test',{create:true});
-      const inputs=await folder.getDirectoryHandle('inputs',{create:true});
-      await folder.getDirectoryHandle('outputs',{create:true});
-      const file=await inputs.getFileHandle('source.csv',{create:true});
-      let writer=await file.createWritable();await writer.write('id,amount\\n1,10\\n2,20');await writer.close();
-      const program=await folder.getFileHandle('saved.sas',{create:true});
-      writer=await program.createWritable();await writer.write('data opened; x=1; run;');await writer.close();
-      window.__projectTest=folder;window.__programTest=program;
-      window.showDirectoryPicker=async()=>folder;
-      window.showOpenFilePicker=async()=>[program];
-      document.querySelector('#chooseproject').click();
-    })()`);
-    await waitFor("document.querySelector('#run') && !document.querySelector('#run').disabled && document.querySelector('#projectstatus').textContent.includes('Project: sasita-project-test')");
-    await evaluate("document.querySelector('#openprogram').click()");
-    await waitFor("document.querySelector('#run') && !document.querySelector('#run').disabled && document.querySelector('#programname').value==='saved.sas'");
-    assert.equal(await evaluate("document.querySelector('#code').value"),'data opened; x=1; run;');
-    await evaluate("document.querySelector('#code').value='data opened; x=2; run;';document.querySelector('#code').dispatchEvent(new Event('input'));document.querySelector('#saveprogram').click()");
-    await waitFor("document.querySelector('#run') && !document.querySelector('#run').disabled && document.querySelector('#log').textContent.includes('Saved saved.sas')");
-    assert.equal(await evaluate("(async()=>await (await window.__programTest.getFile()).text())()"),'data opened; x=2; run;');
-    const projectCode="filename source 'inputs/source.csv';proc import datafile=source out=project_input dbms=csv replace;getnames=yes;guessingrows=max;run;data project_result;set project_input;doubled=amount*2;run;proc export data=project_result outfile='outputs/result.csv' dbms=csv replace;run;";
-    await evaluate(`document.querySelector('#code').value=${JSON.stringify(projectCode)};document.querySelector('#code').dispatchEvent(new Event('input'));document.querySelector('#run').click()`);
-    await waitFor("document.querySelector('#run') && !document.querySelector('#run').disabled");
-    assert.match(await evaluate("document.querySelector('#log').textContent"),/Completed/);
-    const savedProjectCSV=await evaluate("(async()=>await (await (await (await window.__projectTest.getDirectoryHandle('outputs')).getFileHandle('result.csv')).getFile()).text())()");
-    assert.equal(savedProjectCSV,'"id","amount","doubled"\r\n"1","10","20"\r\n"2","20","40"\r\n');
-    // No REPLACE: existing disk output remains intact and WORK rolls back.
-    const projectBefore=await evaluate("document.querySelector('#datasets').textContent");
-    await evaluate(`document.querySelector('#code').value="data should_not_commit; x=3; run;proc export data=should_not_commit outfile='outputs/result.csv' dbms=csv;run;";document.querySelector('#run').click()`);
-    await waitFor("document.querySelector('#run') && !document.querySelector('#run').disabled");
-    assert.match(await evaluate("document.querySelector('#log').textContent"),/add REPLACE/);
-    assert.equal(await evaluate("document.querySelector('#datasets').textContent"),projectBefore);
-    assert.equal(await evaluate("(async()=>await (await (await (await window.__projectTest.getDirectoryHandle('outputs')).getFileHandle('result.csv')).getFile()).text())()"),savedProjectCSV);
-    // A later program error must not create an earlier prepared export.
-    await evaluate(`document.querySelector('#code').value="data pending; x=1; run;proc export data=pending outfile='outputs/not_written.csv' dbms=csv;run;data broken;bad_statement;run;";document.querySelector('#run').click()`);
-    await waitFor("document.querySelector('#run') && !document.querySelector('#run').disabled");
-    assert.equal(await evaluate("(async()=>{try{await (await window.__projectTest.getDirectoryHandle('outputs')).getFileHandle('not_written.csv');return true}catch(e){if(e.name==='NotFoundError')return false;throw e}})()"),false);
-    // Permanent native tables: real sandbox disk writes, metadata and later-session reads.
-    await evaluate("(async()=>{await window.__projectTest.getDirectoryHandle('tables',{create:true})})()");
-    const libraryCode="libname saved 'tables';data saved.persist;length label $ 4;format amount comma12.2;do id=1 to 2;amount=id/3;label='abcdef';output;end;run;";
-    await evaluate(`document.querySelector('#code').value=${JSON.stringify(libraryCode)};document.querySelector('#code').dispatchEvent(new Event('input'));document.querySelector('#run').click()`);
-    await waitFor("document.querySelector('#run') && !document.querySelector('#run').disabled");
-    assert.equal(await evaluate("document.querySelector('#status').textContent"),'Ready');
-    const nativeText=await evaluate("(async()=>await (await (await (await window.__projectTest.getDirectoryHandle('tables')).getFileHandle('persist.sassy-table.json')).getFile()).text())()");
-    const native=JSON.parse(nativeText);assert.equal(native.format,'sassy-table');assert.equal(native.version,1);assert.equal(native.rows[0].amount,1/3);assert.equal(native.rows[0].label,'abcd');assert.equal(native.columns.find(c=>c.name==='label').length,4);assert.equal(native.columns.find(c=>c.name==='amount').format,'comma12.2');
-    assert.ok(await evaluate("Array.from(document.querySelectorAll('#datasets strong')).some(n=>n.textContent==='saved.persist')"));
-    await evaluate("document.querySelector('#code').value='saved.persist.am';document.querySelector('#code').focus();document.querySelector('#code').setSelectionRange(16,16);document.querySelector('#code').dispatchEvent(new Event('input'))");
-    await waitFor("!document.querySelector('#codecompletion').hidden");
-    await evaluate("document.querySelector('#code').dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',bubbles:true,cancelable:true}))");
-    assert.equal(await evaluate("document.querySelector('#code').value"),'amount');
-
-    if(process.argv.includes('--screenshots')){const capture=await send('Page.captureScreenshot');await writeFile('/tmp/sassy-libraries-'+label+'.png',Buffer.from(capture.data,'base64'));}
-    assert.ok(await evaluate("document.querySelector('.brandlogo').complete && document.querySelector('.brandlogo').naturalWidth>0"));
-    await evaluate("document.querySelector('#code').value='data restored_native;set saved.persist;run;';document.querySelector('#run').click()");
-    await waitFor("document.querySelector('#run') && !document.querySelector('#run').disabled");
-    await evaluate("Array.from(document.querySelectorAll('#datasets button')).find(b=>b.querySelector('strong')?.textContent==='restored_native').click()");
-    assert.equal(await evaluate("document.querySelector('#resulttitle').textContent"),'restored_native');
-    assert.ok((await evaluate("document.querySelector('#table').textContent")).includes('abcd'));
-    // A disk-only table has never been run or clicked: fields load from its header.
-    await evaluate("(async()=>{const folder=await window.__projectTest.getDirectoryHandle('tables');const handle=await folder.getFileHandle('external.sassy-table.json',{create:true});const stream=await handle.createWritable();await stream.write(JSON.stringify({format:'sassy-table',version:1,name:'external',columns:[{name:'external_value',type:'numeric',length:8,format:null}],rows:[{external_value:7}]}));await stream.close();document.querySelector('#refreshlibraries').click()})()");
-    await waitFor("Array.from(document.querySelectorAll('#datasets strong')).some(n=>n.textContent==='saved.external')");
-    const diskSql='proc sql;select e. from saved.external as e;';
-    await evaluate(`document.querySelector('#workspaceprogramtab').click();document.querySelector('#code').value=${JSON.stringify(diskSql)};document.querySelector('#code').focus();document.querySelector('#code').setSelectionRange(${diskSql.indexOf('e.')+2},${diskSql.indexOf('e.')+2});document.querySelector('#code').dispatchEvent(new Event('input'))`);
-    await waitFor("!document.querySelector('#codecompletion').hidden && document.querySelector('#codecompletion').textContent.includes('external_value')");
-    await evaluate("document.querySelector('#workspaceprogramtab').click();const e=document.querySelector('#code');e.value='proc means data=saved.external; var ';e.focus();e.setSelectionRange(e.value.length,e.value.length);e.dispatchEvent(new Event('input'))");
-    await waitFor("!document.querySelector('#codecompletion').hidden && document.querySelector('#codecompletion').textContent.includes('external_value')");
-    assert.equal(await evaluate("Array.from(document.querySelectorAll('#datasets button')).find(b=>b.querySelector('strong')?.textContent==='saved.external').querySelector('small').textContent"),'Saved table');
-    await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Tab',code:'Tab',windowsVirtualKeyCode:9});
-    assert.ok((await evaluate("document.querySelector('#code').value")).includes('var external_value'));
-    for(const snippet of ['saved.external.','data not_yet_run;set saved.external;value=not_yet_run.']){
-      await evaluate(`(()=>{const e=document.querySelector('#code');e.value=${JSON.stringify(snippet)};e.focus();e.setSelectionRange(e.value.length,e.value.length);e.dispatchEvent(new Event('input'))})()`);
-      await waitFor("!document.querySelector('#codecompletion').hidden && document.querySelector('#codecompletion').textContent.includes('external_value')");
+    async function assertRecoveredDraft() {
+      const recoveredWorkspace=await workspace();
+      assert.deepEqual(recoveredWorkspace.tables,[]);
+      const recoveredDraft=await evaluate("localStorage.getItem('sasita-program-draft')");
+      assert.equal(await evaluate(`(()=>{const original=window.confirm;let prompted=false;window.confirm=()=>{prompted=true;return false};try{document.querySelector('#loaddemo').click();return prompted}finally{window.confirm=original}})()`),true);
+      assert.deepEqual(await workspace(),recoveredWorkspace);
+      assert.equal(await evaluate("localStorage.getItem('sasita-program-draft')"),recoveredDraft);
     }
-    await evaluate("document.querySelector('#code').value='proc means data=saved.external;var external_value;output out=external_summary mean=m;run;';document.querySelector('#run').click()");
-    await waitFor("!document.querySelector('#run').disabled && document.querySelector('#status').textContent==='Ready'");
-    await evaluate("Array.from(document.querySelectorAll('#datasets button')).find(b=>b.querySelector('strong')?.textContent==='external_summary').click()");
-    assert.ok((await evaluate("document.querySelector('#table').textContent")).includes('7'));
-    console.log(`${label}: disk-only library PROC fields, SET inference and qualified variable suggestions without sidebar loading passed`);
-    // A failure after a native table has been prepared leaves its old disk file intact.
-    await evaluate("document.querySelector('#code').value='data saved.persist;amount=999;run;data bad;unsupported;run;';document.querySelector('#run').click()");
-    await waitFor("document.querySelector('#run') && !document.querySelector('#run').disabled");
-    assert.equal(await evaluate("document.querySelector('#status').textContent"),'Error');
-    assert.equal(await evaluate("(async()=>await (await (await (await window.__projectTest.getDirectoryHandle('tables')).getFileHandle('persist.sassy-table.json')).getFile()).text())()"),nativeText);
-    console.log(`${label}: LIBNAME native writes, typed descriptors, later-run disk reads and failed-write rollback passed`);
-    // Remembered native handle survives reload; cached code is not auto-executed.
-    await send('Page.reload');
-    await waitFor("document.querySelector('#run') && !document.querySelector('#run').disabled && document.querySelector('#log').textContent.includes('Recovered') && document.querySelector('#projectstatus').textContent.includes('Project: sasita-project-test')");
-    assert.ok((await evaluate("document.querySelector('#code').value")).includes('unsupported'));
-    const recoveredWorkspace=await workspace();
-    assert.deepEqual(recoveredWorkspace.tables,[]);
-    const recoveredDraft=await evaluate("localStorage.getItem('sasita-program-draft')");
-    assert.equal(await evaluate(`(()=>{const original=window.confirm;let prompted=false;window.confirm=()=>{prompted=true;return false};try{document.querySelector('#loaddemo').click();return prompted}finally{window.confirm=original}})()`),true);
-    assert.deepEqual(await workspace(),recoveredWorkspace);
-    assert.equal(await evaluate("localStorage.getItem('sasita-program-draft')"),recoveredDraft);
-    await evaluate("document.querySelector('#code').value=\"libname saved 'tables';data from_new_session;set saved.persist;run;\";document.querySelector('#run').click()");
-    await waitFor("document.querySelector('#run') && !document.querySelector('#run').disabled");
-    await evaluate("Array.from(document.querySelectorAll('#datasets button')).find(b=>b.querySelector('strong')?.textContent==='from_new_session').click()");
-    assert.equal(await evaluate("document.querySelector('#resulttitle').textContent"),'from_new_session');
-    assert.ok((await evaluate("document.querySelector('#table').textContent")).includes('abcd'));
-    await evaluate("document.querySelector('#forgetproject').click()");
-    await waitFor("document.querySelector('#run') && !document.querySelector('#run').disabled && document.querySelector('#projectstatus').textContent.includes('Choose a folder')");
-    console.log(`${label}: program open/direct save, native project streams, staged export rollback, overwrite guard, remembered folder and draft recovery passed`);
+    const isFile=new URL(url).protocol==='file:';
+    if(!isFile){
+      // Native browser sandbox handles stand in for an OS picker. This exercises
+      // actual streams/IndexedDB; OS picker and grant dialogs require manual testing.
+      await evaluate(`(async()=>{
+        const root=await navigator.storage.getDirectory();
+        const folder=await root.getDirectoryHandle('sasita-project-test',{create:true});
+        const inputs=await folder.getDirectoryHandle('inputs',{create:true});
+        await folder.getDirectoryHandle('outputs',{create:true});
+        const file=await inputs.getFileHandle('source.csv',{create:true});
+        let writer=await file.createWritable();await writer.write('id,amount\\n1,10\\n2,20');await writer.close();
+        const program=await folder.getFileHandle('saved.sas',{create:true});
+        writer=await program.createWritable();await writer.write('data opened; x=1; run;');await writer.close();
+        window.__projectTest=folder;window.__programTest=program;
+        window.showDirectoryPicker=async()=>folder;
+        window.showOpenFilePicker=async()=>[program];
+        document.querySelector('#chooseproject').click();
+      })()`);
+      await waitFor("document.querySelector('#run') && !document.querySelector('#run').disabled && document.querySelector('#projectstatus').textContent.includes('Project: sasita-project-test')");
+      await evaluate("document.querySelector('#openprogram').click()");
+      await waitFor("document.querySelector('#run') && !document.querySelector('#run').disabled && document.querySelector('#programname').value==='saved.sas'");
+      assert.equal(await evaluate("document.querySelector('#code').value"),'data opened; x=1; run;');
+      await evaluate("document.querySelector('#code').value='data opened; x=2; run;';document.querySelector('#code').dispatchEvent(new Event('input'));document.querySelector('#saveprogram').click()");
+      await waitFor("document.querySelector('#run') && !document.querySelector('#run').disabled && document.querySelector('#log').textContent.includes('Saved saved.sas')");
+      assert.equal(await evaluate("(async()=>await (await window.__programTest.getFile()).text())()"),'data opened; x=2; run;');
+      const projectCode="filename source 'inputs/source.csv';proc import datafile=source out=project_input dbms=csv replace;getnames=yes;guessingrows=max;run;data project_result;set project_input;doubled=amount*2;run;proc export data=project_result outfile='outputs/result.csv' dbms=csv replace;run;";
+      await evaluate(`document.querySelector('#code').value=${JSON.stringify(projectCode)};document.querySelector('#code').dispatchEvent(new Event('input'));document.querySelector('#run').click()`);
+      await waitFor("document.querySelector('#run') && !document.querySelector('#run').disabled");
+      assert.match(await evaluate("document.querySelector('#log').textContent"),/Completed/);
+      const savedProjectCSV=await evaluate("(async()=>await (await (await (await window.__projectTest.getDirectoryHandle('outputs')).getFileHandle('result.csv')).getFile()).text())()");
+      assert.equal(savedProjectCSV,'"id","amount","doubled"\r\n"1","10","20"\r\n"2","20","40"\r\n');
+      // No REPLACE: existing disk output remains intact and WORK rolls back.
+      const projectBefore=await evaluate("document.querySelector('#datasets').textContent");
+      await evaluate(`document.querySelector('#code').value="data should_not_commit; x=3; run;proc export data=should_not_commit outfile='outputs/result.csv' dbms=csv;run;";document.querySelector('#run').click()`);
+      await waitFor("document.querySelector('#run') && !document.querySelector('#run').disabled");
+      assert.match(await evaluate("document.querySelector('#log').textContent"),/add REPLACE/);
+      assert.equal(await evaluate("document.querySelector('#datasets').textContent"),projectBefore);
+      assert.equal(await evaluate("(async()=>await (await (await (await window.__projectTest.getDirectoryHandle('outputs')).getFileHandle('result.csv')).getFile()).text())()"),savedProjectCSV);
+      // A later program error must not create an earlier prepared export.
+      await evaluate(`document.querySelector('#code').value="data pending; x=1; run;proc export data=pending outfile='outputs/not_written.csv' dbms=csv;run;data broken;bad_statement;run;";document.querySelector('#run').click()`);
+      await waitFor("document.querySelector('#run') && !document.querySelector('#run').disabled");
+      assert.equal(await evaluate("(async()=>{try{await (await window.__projectTest.getDirectoryHandle('outputs')).getFileHandle('not_written.csv');return true}catch(e){if(e.name==='NotFoundError')return false;throw e}})()"),false);
+      // Permanent native tables: real sandbox disk writes, metadata and later-session reads.
+      await evaluate("(async()=>{await window.__projectTest.getDirectoryHandle('tables',{create:true})})()");
+      const libraryCode="libname saved 'tables';data saved.persist;length label $ 4;format amount comma12.2;do id=1 to 2;amount=id/3;label='abcdef';output;end;run;";
+      await evaluate(`document.querySelector('#code').value=${JSON.stringify(libraryCode)};document.querySelector('#code').dispatchEvent(new Event('input'));document.querySelector('#run').click()`);
+      await waitFor("document.querySelector('#run') && !document.querySelector('#run').disabled");
+      assert.equal(await evaluate("document.querySelector('#status').textContent"),'Ready');
+      const nativeText=await evaluate("(async()=>await (await (await (await window.__projectTest.getDirectoryHandle('tables')).getFileHandle('persist.sassy-table.json')).getFile()).text())()");
+      const native=JSON.parse(nativeText);assert.equal(native.format,'sassy-table');assert.equal(native.version,1);assert.equal(native.rows[0].amount,1/3);assert.equal(native.rows[0].label,'abcd');assert.equal(native.columns.find(c=>c.name==='label').length,4);assert.equal(native.columns.find(c=>c.name==='amount').format,'comma12.2');
+      assert.ok(await evaluate("Array.from(document.querySelectorAll('#datasets strong')).some(n=>n.textContent==='saved.persist')"));
+      await evaluate("document.querySelector('#code').value='saved.persist.am';document.querySelector('#code').focus();document.querySelector('#code').setSelectionRange(16,16);document.querySelector('#code').dispatchEvent(new Event('input'))");
+      await waitFor("!document.querySelector('#codecompletion').hidden");
+      await evaluate("document.querySelector('#code').dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',bubbles:true,cancelable:true}))");
+      assert.equal(await evaluate("document.querySelector('#code').value"),'amount');
+
+      if(process.argv.includes('--screenshots')){const capture=await send('Page.captureScreenshot');await writeFile('/tmp/sassy-libraries-'+label+'.png',Buffer.from(capture.data,'base64'));}
+      assert.ok(await evaluate("document.querySelector('.brandlogo').complete && document.querySelector('.brandlogo').naturalWidth>0"));
+      await evaluate("document.querySelector('#code').value='data restored_native;set saved.persist;run;';document.querySelector('#run').click()");
+      await waitFor("document.querySelector('#run') && !document.querySelector('#run').disabled");
+      await evaluate("Array.from(document.querySelectorAll('#datasets button')).find(b=>b.querySelector('strong')?.textContent==='restored_native').click()");
+      assert.equal(await evaluate("document.querySelector('#resulttitle').textContent"),'restored_native');
+      assert.ok((await evaluate("document.querySelector('#table').textContent")).includes('abcd'));
+      // A disk-only table has never been run or clicked: fields load from its header.
+      await evaluate("(async()=>{const folder=await window.__projectTest.getDirectoryHandle('tables');const handle=await folder.getFileHandle('external.sassy-table.json',{create:true});const stream=await handle.createWritable();await stream.write(JSON.stringify({format:'sassy-table',version:1,name:'external',columns:[{name:'external_value',type:'numeric',length:8,format:null}],rows:[{external_value:7}]}));await stream.close();document.querySelector('#refreshlibraries').click()})()");
+      await waitFor("Array.from(document.querySelectorAll('#datasets strong')).some(n=>n.textContent==='saved.external')");
+      const diskSql='proc sql;select e. from saved.external as e;';
+      await evaluate(`document.querySelector('#workspaceprogramtab').click();document.querySelector('#code').value=${JSON.stringify(diskSql)};document.querySelector('#code').focus();document.querySelector('#code').setSelectionRange(${diskSql.indexOf('e.')+2},${diskSql.indexOf('e.')+2});document.querySelector('#code').dispatchEvent(new Event('input'))`);
+      await waitFor("!document.querySelector('#codecompletion').hidden && document.querySelector('#codecompletion').textContent.includes('external_value')");
+      await evaluate("document.querySelector('#workspaceprogramtab').click();const e=document.querySelector('#code');e.value='proc means data=saved.external; var ';e.focus();e.setSelectionRange(e.value.length,e.value.length);e.dispatchEvent(new Event('input'))");
+      await waitFor("!document.querySelector('#codecompletion').hidden && document.querySelector('#codecompletion').textContent.includes('external_value')");
+      assert.equal(await evaluate("Array.from(document.querySelectorAll('#datasets button')).find(b=>b.querySelector('strong')?.textContent==='saved.external').querySelector('small').textContent"),'Saved table');
+      await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Tab',code:'Tab',windowsVirtualKeyCode:9});
+      assert.ok((await evaluate("document.querySelector('#code').value")).includes('var external_value'));
+      for(const snippet of ['saved.external.','data not_yet_run;set saved.external;value=not_yet_run.']){
+        await evaluate(`(()=>{const e=document.querySelector('#code');e.value=${JSON.stringify(snippet)};e.focus();e.setSelectionRange(e.value.length,e.value.length);e.dispatchEvent(new Event('input'))})()`);
+        await waitFor("!document.querySelector('#codecompletion').hidden && document.querySelector('#codecompletion').textContent.includes('external_value')");
+      }
+      await evaluate("document.querySelector('#code').value='proc means data=saved.external;var external_value;output out=external_summary mean=m;run;';document.querySelector('#run').click()");
+      await waitFor("!document.querySelector('#run').disabled && document.querySelector('#status').textContent==='Ready'");
+      await evaluate("Array.from(document.querySelectorAll('#datasets button')).find(b=>b.querySelector('strong')?.textContent==='external_summary').click()");
+      assert.ok((await evaluate("document.querySelector('#table').textContent")).includes('7'));
+      console.log(`${label}: disk-only library PROC fields, SET inference and qualified variable suggestions without sidebar loading passed`);
+      // A failure after a native table has been prepared leaves its old disk file intact.
+      await evaluate("document.querySelector('#code').value='data saved.persist;amount=999;run;data bad;unsupported;run;';document.querySelector('#run').click()");
+      await waitFor("document.querySelector('#run') && !document.querySelector('#run').disabled");
+      assert.equal(await evaluate("document.querySelector('#status').textContent"),'Error');
+      assert.equal(await evaluate("(async()=>await (await (await (await window.__projectTest.getDirectoryHandle('tables')).getFileHandle('persist.sassy-table.json')).getFile()).text())()"),nativeText);
+      console.log(`${label}: LIBNAME native writes, typed descriptors, later-run disk reads and failed-write rollback passed`);
+      // Remembered native handle survives reload; cached code is not auto-executed.
+      await send('Page.reload');
+      await waitFor("document.querySelector('#run') && !document.querySelector('#run').disabled && document.querySelector('#log').textContent.includes('Recovered') && document.querySelector('#projectstatus').textContent.includes('Project: sasita-project-test')");
+      assert.ok((await evaluate("document.querySelector('#code').value")).includes('unsupported'));
+      await assertRecoveredDraft();
+      await evaluate("document.querySelector('#code').value=\"libname saved 'tables';data from_new_session;set saved.persist;run;\";document.querySelector('#run').click()");
+      await waitFor("document.querySelector('#run') && !document.querySelector('#run').disabled");
+      await evaluate("Array.from(document.querySelectorAll('#datasets button')).find(b=>b.querySelector('strong')?.textContent==='from_new_session').click()");
+      assert.equal(await evaluate("document.querySelector('#resulttitle').textContent"),'from_new_session');
+      assert.ok((await evaluate("document.querySelector('#table').textContent")).includes('abcd'));
+      await evaluate("document.querySelector('#forgetproject').click()");
+      await waitFor("document.querySelector('#run') && !document.querySelector('#run').disabled && document.querySelector('#projectstatus').textContent.includes('Choose a folder')");
+      console.log(`${label}: program open/direct save, native project streams, staged export rollback, overwrite guard, remembered folder and draft recovery passed`);
+    }
     // Import through the actual file input and form.
     await evaluate(`(()=>{const transfer=new DataTransfer();transfer.items.add(new File(['id,amount\\n1,10\\n2,20'],'browser_input.csv',{type:'text/csv'}));const input=document.querySelector('#file');input.files=transfer.files;input.dispatchEvent(new Event('change'));document.querySelector('#importform').requestSubmit();})()`);
     await waitFor("document.querySelector('#log').textContent.includes('Imported WORK.BROWSER_INPUT')");
@@ -558,6 +565,17 @@ try {
       for(const ref of context.printed_rows){const actual=Buffer.from(rows[ref.id-1].z_hex,'hex').readDoubleBE(),expected=Buffer.from(ref.z_hex,'hex').readDoubleBE();assert.ok(Math.abs(actual-expected)<=1e-14*Math.max(1,Math.abs(expected)));if(ref.next_u_hex)assert.equal(rows[ref.id-1].next_u_hex,ref.next_u_hex);}
     }
     console.log(`${label}: four NORMAL/mixed contexts match 52 SAS normal references and 28 exact stream witnesses`);
+    if(isFile){
+      // Chrome's origin-private filesystem fixture requires an HTTP origin.
+      // Verify editor recovery on the real file URL independently of that fixture.
+      const draft={name:'offline-draft.sas',code:'data draft_only; x=1; run;'};
+      await evaluate(`(()=>{const draft=${JSON.stringify(draft)};for(const [id,value] of [['programname',draft.name],['code',draft.code]]){const input=document.getElementById(id);input.value=value;input.dispatchEvent(new Event('input'));}})()`);
+      await send('Page.reload');
+      await waitFor("document.querySelector('#log')?.textContent.includes('Recovered')");
+      assert.deepEqual(await workspace(),{...draft,tables:[]});
+      await assertRecoveredDraft();
+      console.log(`${label}: draft recovery and cancellation passed; project-folder fixture covered by HTTP builds`);
+    }
     console.log(`${label}: ten examples, expanded code, CSV import/export, failed-run rollback passed`);
   }
   console.log('Browser checks passed in '+await evaluate('navigator.userAgent'));

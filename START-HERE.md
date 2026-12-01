@@ -21,7 +21,7 @@ npm run test:browser
 npm run dev
 ```
 
-`npm run dev` serves the modular app on port 8000. Stop it with Ctrl+C. The browser suite requires Chromium on PATH, or `CHROME_BIN` set to a Chrome/Chromium executable. It starts and stops its own local server and browser. It tests both the modular app and the self-contained HTML over HTTP. Use `npm run test:browser -- --file` to additionally open the HTML through file:// when browser policy permits; the current cloud browser blocks file:// navigation. GitHub Actions requests the file:// check as well.
+`npm run dev` serves the modular app on port 8000. Stop it with Ctrl+C. The browser suite requires Chromium on PATH, or `CHROME_BIN` set to a Chrome/Chromium executable. It starts and stops its own local server and browser. It tests both the modular app and the self-contained HTML over HTTP. Use `npm run test:browser -- --file` to additionally open the HTML through file:// when browser policy permits. Managed cloud Chromium blocks file:// navigation; a separate desktop Chrome executable can be selected with `CHROME_BIN`. GitHub Actions also runs the local-file checks. The automated project-folder fixture runs in the HTTP builds, and native OS picker checks require a manual run.
 
 Edit the modules under `dist/` (including formats.mjs and random.mjs), then regenerate `dist/Sassy.html` with `npm run build`. Commit source and generated HTML together. GitHub Actions checks the build, detects a stale generated HTML file, runs the original regression suite, and runs browser tests.
 

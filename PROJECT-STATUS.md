@@ -2,7 +2,7 @@
 
 A fresh Sassy session starts with an empty editor and WORK library. **Load demo workspace** opens the sort-and-merge program and adds synthetic Claims and Providers tables. Running the program is a separate action. Browser-local editor recovery still runs at startup, and demo loading prompts before replacing unsaved edits or existing demo-named WORK tables. The standalone download and app ZIP now use `Sassy.html`. The old checkout path serves the same build so users can still recover path-scoped drafts there.
 
-Validation in the managed Linux environment covered the build, package integrity, full Node suite and both Chromium HTTP builds, including blank startup, demo execution and cancellation over a recovered draft. Managed Chromium blocked direct `file://` navigation. Windows local-file checks remain pending in VALIDATION-STATUS.md.
+Validation in the managed Linux environment covered the build, package integrity, full Node suite and both Chromium HTTP builds, including blank startup, demo execution and cancellation over a recovered draft. Managed Chromium blocked direct `file://` navigation. A separate Linux Google Chrome 158 run opened `dist/Sassy.html` directly and passed demo execution, CSV import/export, draft recovery and rollback. The origin-private project-folder fixture runs in the HTTP builds. Windows and native picker checks remain pending in VALIDATION-STATUS.md.
 
 SQL validation closure checks passed: exact replay of all sixteen SAS-confirmed groups/71 records, syntax/offline checks and both Chromium modular/standalone builds including exported Python/Node execution. Updated app/kit ZIP manifests and CRCs verified. No statistical/runtime code changed for this evidence closure; app remains v0.4.21.
 
